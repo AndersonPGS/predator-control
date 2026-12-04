@@ -9,7 +9,8 @@ OSDefineMetaClassAndStructors(PredatorWMIUserClient, IOUserClient)
 #define LOG(fmt, ...) IOLog("PredatorWMI: " fmt "\n", ##__VA_ARGS__)
 
 // Reads _WDG (GUID -> WMI object table) and looks for the Acer gaming GUID.
-bool PredatorWMIBridge::findGamingObject(IOACPIPlatformDevice *dev, char name[5], OSArray *report, int *eventId) {
+bool PredatorWMIBridge::findGamingObject(IOACPIPlatformDevice *dev, char name[5], OSArray *report, int *eventId,
+                                         char *batteryName) {
     OSObject *res = nullptr;
     if (dev->evaluateObject("_WDG", &res) != kIOReturnSuccess || !res) return false;
     OSData *wdg = OSDynamicCast(OSData, res);
@@ -31,6 +32,9 @@ bool PredatorWMIBridge::findGamingObject(IOACPIPlatformDevice *dev, char name[5]
             }
             // flags bit 3 = event: byte 16 is the notify code
             if (eventId && memcmp(p, kAcerEventGUID, 16) == 0 && (p[19] & 0x8)) *eventId = p[16];
+            if (batteryName && memcmp(p, kAcerBatteryGUID, 16) == 0 && (p[19] & 0x2)) {
+                batteryName[0] = 'W'; batteryName[1] = 'M'; batteryName[2] = (char)p[16]; batteryName[3] = (char)p[17]; batteryName[4] = 0;
+            }
             // flags bit 1 = method
             if (!found && memcmp(p, kAcerGamingGUID, 16) == 0 && (p[19] & 0x2)) {
                 name[0] = 'W'; name[1] = 'M'; name[2] = (char)p[16]; name[3] = (char)p[17]; name[4] = 0;
@@ -54,7 +58,7 @@ bool PredatorWMIBridge::start(IOService *provider) {
     if (!IOService::start(provider)) return false;
     fDevice = OSDynamicCast(IOACPIPlatformDevice, provider);
     OSArray *report = OSArray::withCapacity(8);
-    if (!fDevice || !findGamingObject(fDevice, fMethodName, report, &fEventNotifyId)) {
+    if (!fDevice || !findGamingObject(fDevice, fMethodName, report, &fEventNotifyId, fBatteryName)) {
         OSSafeReleaseNULL(report);
         return false;
     }
@@ -63,6 +67,13 @@ bool PredatorWMIBridge::start(IOService *provider) {
     setProperty("WDG", report);
     setProperty("GamingMethod", fMethodName);
     report->release();
+    if (fBatteryName[0]) setProperty("BatteryMethod", fBatteryName);
+    fWorkLoop = getWorkLoop();
+    if (fWorkLoop) {
+        fWorkLoop->retain();
+        fFanTimer = IOTimerEventSource::timerEventSource(this, &PredatorWMIBridge::fanTimerFired);
+        if (fFanTimer && fWorkLoop->addEventSource(fFanTimer) != kIOReturnSuccess) OSSafeReleaseNULL(fFanTimer);
+    }
     setProperty("EventNotifyId", (unsigned long long)(fEventNotifyId < 0 ? 0 : fEventNotifyId), 32);
     setProperty("EventCount", 0ULL, 32);
     LOG("gaming interface %s, event notify 0x%x", fMethodName, fEventNotifyId);
@@ -71,6 +82,9 @@ bool PredatorWMIBridge::start(IOService *provider) {
 }
 
 void PredatorWMIBridge::stop(IOService *provider) {
+    if (fCustomFans) restoreAutoFans();
+    if (fFanTimer) { fFanTimer->cancelTimeout(); if (fWorkLoop) fWorkLoop->removeEventSource(fFanTimer); OSSafeReleaseNULL(fFanTimer); }
+    OSSafeReleaseNULL(fWorkLoop);
     if (fLock) { IOLockFree(fLock); fLock = nullptr; }
     OSSafeReleaseNULL(fDevice);
     IOService::stop(provider);
@@ -114,6 +128,56 @@ IOReturn PredatorWMIBridge::message(UInt32 type, IOService *provider, void *argu
 
 IOReturn PredatorWMIBridge::callGamingMethod(uint32_t methodId, const uint8_t *in, uint32_t inLen,
                                              uint64_t *out, uint32_t *outType) {
+    return evaluate(fMethodName, methodId, in, inLen, out, outType);
+}
+
+IOReturn PredatorWMIBridge::callBatteryMethod(uint32_t methodId, const uint8_t *in, uint32_t inLen,
+                                              uint64_t *out, uint32_t *outType) {
+    if (!fBatteryName[0]) return kIOReturnUnsupported;
+    return evaluate(fBatteryName, methodId, in, inLen, out, outType);
+}
+
+// --- fan safety -------------------------------------------------------------
+// SET_GAMING_FAN_BEHAVIOR input: bitmap (bits 15:0), CPU mode (17:16), GPU mode (23:22);
+// mode 3 = custom. While custom is active the app must keep talking to the driver
+// (it updates the speed every few seconds); after 30 s of silence, or when the app
+// closes or dies, the fans go back to auto.
+static const uint32_t kFanWatchdogMs = 30000;
+
+void PredatorWMIBridge::noteFanBehavior(const uint8_t *in, uint32_t inLen, const void *client) {
+    uint64_t v = 0; memcpy(&v, in, inLen < 8 ? inLen : 8);
+    bool custom = ((v >> 16) & 3) == 3 || ((v >> 22) & 3) == 3;
+    fCustomFans = custom;
+    fCustomOwner = custom ? client : nullptr;
+    if (fFanTimer) { if (custom) fFanTimer->setTimeoutMS(kFanWatchdogMs); else fFanTimer->cancelTimeout(); }
+    setProperty("CustomFans", custom);
+}
+
+void PredatorWMIBridge::clientActivity() {
+    if (fCustomFans && fFanTimer) fFanTimer->setTimeoutMS(kFanWatchdogMs);
+}
+
+void PredatorWMIBridge::clientGone(const void *client) {
+    if (fCustomFans && client == fCustomOwner) { LOG("client gone with custom fans: back to auto"); restoreAutoFans(); }
+}
+
+void PredatorWMIBridge::restoreAutoFans() {
+    uint64_t autoMode = 0x0055000FULL;   // CPU + GPU fans, mode 1 (auto)
+    uint64_t out; uint32_t t;
+    callGamingMethod(14, (const uint8_t *)&autoMode, 8, &out, &t);
+    fCustomFans = false;
+    fCustomOwner = nullptr;
+    if (fFanTimer) fFanTimer->cancelTimeout();
+    setProperty("CustomFans", false);
+}
+
+void PredatorWMIBridge::fanTimerFired(OSObject *owner, IOTimerEventSource *) {
+    PredatorWMIBridge *me = OSDynamicCast(PredatorWMIBridge, owner);
+    if (me && me->fCustomFans) { LOG("fan watchdog: no app activity, back to auto"); me->restoreAutoFans(); }
+}
+
+IOReturn PredatorWMIBridge::evaluate(const char *name, uint32_t methodId, const uint8_t *in, uint32_t inLen,
+                                     uint64_t *out, uint32_t *outType) {
     if (!fDevice || inLen > 16) return kIOReturnBadArgument;
     OSNumber *inst = OSNumber::withNumber(0ULL, 32);
     OSNumber *mid = OSNumber::withNumber((unsigned long long)methodId, 32);
@@ -121,7 +185,7 @@ IOReturn PredatorWMIBridge::callGamingMethod(uint32_t methodId, const uint8_t *i
     OSObject *params[3] = {inst, mid, buf};
     OSObject *res = nullptr;
     IOLockLock(fLock);
-    IOReturn r = fDevice->evaluateObject(fMethodName, &res, params, 3);
+    IOReturn r = fDevice->evaluateObject(name, &res, params, 3);
     IOLockUnlock(fLock);
     *out = 0; *outType = 0;
     if (res) {
@@ -145,13 +209,24 @@ static bool isAllowedMethod(uint32_t id) {
     case 4:  // GET_GAMING_LED
     case 5:  // GET_GAMING_SYS_INFO (temperatures, fan RPM)
     case 6:  // SET_GAMING_STATIC_LED (per-zone color)
-    case 14: // SET_GAMING_FAN_BEHAVIOR (auto / max)
+    case 14: // SET_GAMING_FAN_BEHAVIOR (auto / max / custom)
+    case 15: // GET_GAMING_FAN_BEHAVIOR
+    case 16: // SET_GAMING_FAN_SPEED (percent, custom mode)
+    case 17: // GET_GAMING_FAN_SPEED
     case 20: // SET_GAMINGKBBL (mode/effect, 16 bytes)
     case 21: // GET_GAMINGKBBL
         return true;
     default:
         return false;
     }
+}
+
+// Battery health interface: 19 = battery information, 20 = health control status,
+// 21 = set health control, allowed only for the charge limit (function mask 1).
+static bool isAllowedBatteryMethod(uint32_t id, const uint8_t *in, uint32_t inLen) {
+    if (id == 19 || id == 20) return true;
+    if (id == 21) return inLen >= 3 && in[1] == 1 && in[2] <= 1;
+    return false;
 }
 
 bool PredatorWMIUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type,
@@ -165,21 +240,37 @@ bool PredatorWMIUserClient::start(IOService *provider) {
 }
 
 IOReturn PredatorWMIUserClient::clientClose() {
+    if (fBridge) fBridge->clientGone(this);
     terminate();
     return kIOReturnSuccess;
 }
 
-// selector 0: scalarInput[0] = methodId; structInput = input buffer (<= 16 bytes);
+IOReturn PredatorWMIUserClient::clientDied() {
+    if (fBridge) fBridge->clientGone(this);
+    return IOUserClient::clientDied();
+}
+
+// selector 0 (gaming interface) / 1 (battery interface): scalarInput[0] = methodId; structInput = input buffer (<= 16 bytes);
 //             scalarOutput[0] = value, [1] = type (0 none, 1 integer, 2 buffer, 3 other), [2] = IOReturn
 IOReturn PredatorWMIUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a,
                                                IOExternalMethodDispatch *, OSObject *, void *) {
-    if (selector != 0 || a->scalarInputCount != 1 || a->scalarOutputCount != 3 || a->structureInputDescriptor)
+    if (selector > 1 || a->scalarInputCount != 1 || a->scalarOutputCount != 3 || a->structureInputDescriptor)
         return kIOReturnBadArgument;
-    if (!isAllowedMethod((uint32_t)a->scalarInput[0])) return kIOReturnNotPermitted;
     if (a->structureInputSize > 16) return kIOReturnBadArgument;
-    uint64_t v; uint32_t t;
-    IOReturn r = fBridge->callGamingMethod((uint32_t)a->scalarInput[0],
-        (const uint8_t *)a->structureInput, a->structureInputSize, &v, &t);
+    uint32_t mid = (uint32_t)a->scalarInput[0];
+    const uint8_t *in = (const uint8_t *)a->structureInput;
+    uint32_t len = a->structureInputSize;
+    uint64_t v = 0; uint32_t t = 0;
+    IOReturn r;
+    if (selector == 0) {
+        if (!isAllowedMethod(mid)) return kIOReturnNotPermitted;
+        r = fBridge->callGamingMethod(mid, in, len, &v, &t);
+        if (r == kIOReturnSuccess && mid == 14) fBridge->noteFanBehavior(in, len, this);
+        fBridge->clientActivity();
+    } else {
+        if (!isAllowedBatteryMethod(mid, in, len)) return kIOReturnNotPermitted;
+        r = fBridge->callBatteryMethod(mid, in, len, &v, &t);
+    }
     a->scalarOutput[0] = v; a->scalarOutput[1] = t; a->scalarOutput[2] = (uint64_t)(uint32_t)r;
     return kIOReturnSuccess;
 }
