@@ -266,7 +266,12 @@ struct BatteryPane: View {
                     if h.calibrating {
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text("Calibrating… Keep the power adapter connected.")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.calibrationReachedLow ? "Calibrating: charging back to 100%…"
+                                     : "Calibrating: running the battery down…")
+                                Text("Keep the power adapter connected. It stops by itself at the end.")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Button("Stop") { c.setCalibration(false) }
                         }

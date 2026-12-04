@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import UserNotifications
 import IOKit.ps
 import IOKit.kext
 
@@ -112,6 +113,7 @@ struct BatteryInfo {
     var temperature: Double?
     var charging: Bool
     var external: Bool
+    var fullyCharged = false
     var health: Int? {
         guard let m = maxCapacity, let d = designCapacity, d > 0 else { return nil }
         return min(100, Int((Double(m) / Double(d) * 100).rounded()))
@@ -126,6 +128,27 @@ extension Controller {
         lastBatteryCheck = Date()
         // Calibration turns the charge limit off; turn it back on when calibration ends.
         if wasCalibrating && batteryHealth?.calibrating == false { restoreChargeLimit() }
+        if batteryHealth?.calibrating == true { followCalibration() }
+    }
+
+    /// The firmware runs the battery down and charges it back, but keeps reporting "calibrating"
+    /// afterwards (Acer Care Center stops it on Windows). Stop it once the battery went low and is full again.
+    private func followCalibration() {
+        guard let b = batteryInfo, let pct = b.percent else { return }
+        if pct <= 15 && !calibrationReachedLow { calibrationReachedLow = true }
+        guard calibrationReachedLow, pct >= 100, b.fullyCharged || !b.charging else { return }
+        calibrationReachedLow = false
+        setCalibration(false)
+        let content = UNMutableNotificationContent()
+        content.title = NSLocalizedString("Battery calibration finished", comment: "")
+        content.body = NSLocalizedString("The battery was run down and fully charged again. You can use it normally.", comment: "")
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "calibration", content: content, trigger: nil))
+    }
+
+    /// Saved so a restart of the app in the middle of a calibration doesn't lose the phase.
+    var calibrationReachedLow: Bool {
+        get { defaults.bool(forKey: "calibrationReachedLow") }
+        set { defaults.set(newValue, forKey: "calibrationReachedLow"); objectWillChange.send() }
     }
 
     static func readBatteryInfo() -> BatteryInfo? {
@@ -142,7 +165,8 @@ extension Controller {
         let cycles = d["CycleCount"] as? Int
         return BatteryInfo(percent: percent, maxCapacity: maxCap, designCapacity: d["DesignCapacity"] as? Int,
                            cycles: cycles, temperature: (d["Temperature"] as? Int).map { Double($0) / 100 },
-                           charging: d["IsCharging"] as? Bool ?? false, external: d["ExternalConnected"] as? Bool ?? false)
+                           charging: d["IsCharging"] as? Bool ?? false, external: d["ExternalConnected"] as? Bool ?? false,
+                           fullyCharged: d["FullyCharged"] as? Bool ?? false)
     }
 
     func setChargeLimit(_ on: Bool) {
@@ -155,6 +179,7 @@ extension Controller {
     }
 
     func setCalibration(_ on: Bool) {
+        if on { calibrationReachedLow = false }
         do { try kb.setCalibration(on); lastError = nil } catch { lastError = error.localizedDescription }
         refreshBattery()
     }

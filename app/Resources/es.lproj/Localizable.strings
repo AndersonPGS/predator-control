@@ -81,7 +81,6 @@
 "CPU too hot: fans at maximum" = "CPU muy caliente: ventiladores al máximo";
 "Calibrate Battery…" = "Calibrar batería…";
 "Calibrate the battery?" = "¿Calibrar la batería?";
-"Calibrating… Keep the power adapter connected." = "Calibrando… Mantén el adaptador de corriente conectado.";
 "Calibration" = "Calibración";
 "Calibration fully charges and discharges the battery so the charge shown is accurate again. It takes a few hours. Do it only if the percentage seems wrong." = "La calibración carga y descarga la batería por completo para que la carga mostrada vuelva a ser precisa. Tarda unas horas. Hazla solo si el porcentaje parece incorrecto.";
 "Charge" = "Carga";
@@ -201,3 +200,9 @@
 "White" = "Blanco";
 "Yellow" = "Amarillo";
 "You get a notification if the CPU stays at 95 °C or more for over a minute." = "Recibes una notificación si la CPU se mantiene a 95 °C o más durante más de un minuto.";
+
+"Battery calibration finished" = "Calibración de la batería terminada";
+"The battery was run down and fully charged again. You can use it normally." = "La batería se descargó y se volvió a cargar por completo. Puedes usarla con normalidad.";
+"Calibrating: charging back to 100%…" = "Calibrando: cargando de nuevo hasta el 100 %…";
+"Calibrating: running the battery down…" = "Calibrando: descargando la batería…";
+"Keep the power adapter connected. It stops by itself at the end." = "Mantén el adaptador de corriente conectado. Se detiene sola al final.";
