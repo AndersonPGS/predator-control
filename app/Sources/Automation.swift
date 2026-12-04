@@ -179,7 +179,7 @@ extension Controller {
     }
 
     func setCalibration(_ on: Bool) {
-        if on { calibrationReachedLow = false }
+        calibrationReachedLow = false   // new calibration, or stopped by hand
         do { try kb.setCalibration(on); lastError = nil } catch { lastError = error.localizedDescription }
         refreshBattery()
     }
