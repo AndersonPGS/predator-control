@@ -1,12 +1,25 @@
-# PredatorRGB
+# PredatorControl
 
-<img src="app/icon-preview.png" width="128" alt="PredatorRGB icon">
+<img src="app/icon-preview.png" width="128" alt="PredatorControl icon">
 
 **English** · [Português](README.pt-BR.md) · [Español](README.es.md)
 
-Control the 4-zone RGB keyboard of the **Acer Predator Helios 300 (PH315-53)** on a macOS
-Hackintosh, from a menu bar app. No password prompts, no Windows/PredatorSense needed.
+What PredatorSense and Acer Care Center do on Windows, for the **Acer Predator Helios 300
+(PH315-53)** running macOS on a Hackintosh: keyboard lighting, fans, the turbo key and battery
+health, from the menu bar. No password prompts. (Formerly PredatorRGB.)
 
+### Performance and fans
+- Profiles: **Quiet** (custom fan curve), **Balanced** (firmware automatic, as in Windows) and
+  **Turbo** (fans at maximum, turbo key lit), plus your own profiles with a fixed fan speed or a
+  custom curve you draw by dragging points (or with steppers, which VoiceOver can use)
+- The **turbo key** works: switch to a profile and back (Turbo by default), cycle through
+  profiles, or do nothing. An on-screen overlay shows the profile name
+- Safety: with custom speeds, if the CPU reaches 95 °C the fans go to maximum until it is below
+  85 °C. If the app quits or crashes, the driver puts the fans back on automatic
+- Fan speed and temperature readings, with charts of the last hour
+- Optional CPU temperature in the menu bar and a notification if the CPU stays very hot
+
+### Keyboard lighting
 - Static color for all zones or one color per zone
 - Built-in effects (keyboard firmware): Breath, Neon, Wave, Shifting, Zoom (speed, brightness, direction)
 - Animated effects (driven by the app): Rainbow, Rainbow wave, Color cycle, Multi-color breathing,
@@ -15,13 +28,31 @@ Hackintosh, from a menu bar app. No password prompts, no Windows/PredatorSense n
 - Music effects (macOS 14.2+): spectrum, bass pulse, rainbow beat, VU meter. They react to any
   sound playing on the Mac. macOS asks for **System Audio Recording** permission only the first
   time you choose one of them; audio is analyzed live and never saved
+- Presets, which can be linked to performance profiles
 - Low overhead: static and built-in modes send one command and use 0% CPU; animations only send
-  zones that changed, with adjustable frame rate (10/20/30 fps); meters update every 0.5–30 s
-- Optional menu bar icon with the current zone colors
-- App in English, Portuguese (Brazil) and Spanish (follows the system language)
-- Profiles, launch at login, re-applies your lighting at login and after sleep
-  (the keyboard resets to blue after a full power-off)
-- Command line tool `predator-rgb` for scripts
+  zones that changed, with adjustable frame rate
+
+### Battery
+- **Limit charging to 80%** (Acer's battery health mode): when plugged in for long periods the
+  battery stays at 80% and the laptop runs from the power adapter, which slows battery wear
+- Guided battery calibration
+- Charge, maximum capacity compared with the original, and temperature
+
+### Automations
+- Profile by power source (for example Quiet on battery, Balanced on the power adapter)
+- Profile while an app is open (for example Turbo while a game or Xcode is running)
+- Keyboard lights off when idle or when the display sleeps; dimmed lights on battery
+
+### And also
+- A real menu bar menu (readings, profiles, lighting presets, Settings… ⌘,) and a Settings
+  window with General, Lighting, Performance, Automations, Battery and About panes
+- The menu bar icon can be hidden; open the app again from Applications to reach Settings
+- Works with Shortcuts and scripts through URLs, for example
+  `open predatorcontrol://profile/Quiet`, `predatorcontrol://turbo`,
+  `predatorcontrol://lights/off`, `predatorcontrol://lights/<preset name>`
+- English, Portuguese (Brazil) and Spanish (follows the system language)
+- Re-applies your lighting and profile at login and after sleep
+- Command line tool `predatorctl`
 
 Tested on: **Predator PH315-53, macOS 26 (Tahoe), OpenCore**. Other Acer Predator/Nitro laptops
 with a 4-zone keyboard that expose the same WMI interface will probably work: the driver looks
@@ -29,14 +60,17 @@ for the interface itself, not for a model name. Please open an issue with your m
 
 ## How it works
 
-Acer laptops expose keyboard lighting through a WMI interface in ACPI
-(GUID `7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56`). macOS has no WMI support, so:
+Acer laptops expose these features through WMI interfaces in ACPI (gaming GUID
+`7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56`, battery GUID `79772EC5-04B1-4BFD-843C-61E7F77B6CC9`,
+events GUID `676AA15E-6A47-4D9F-A2CC-1E6D18D14026`). macOS has no WMI support, so:
 
 - **`PredatorWMI.kext`** attaches to the ACPI WMI device (`PNP0C14`) whose `_WDG` table lists
-  that GUID, finds the method object (`WMxx`) at runtime (no DSDT patching), and exposes a tiny
-  user client. It only accepts the keyboard lighting methods (2, 4, 5, 6, 20, 21); fan, turbo and
-  overclock methods are refused, so it is safe to use without root.
-- **PredatorRGB.app** (SwiftUI, menu bar) and **`predator-rgb`** (CLI) send the commands.
+  those GUIDs, finds the method objects at runtime (no DSDT patching), forwards the turbo key
+  event to the app and exposes a small user client. It only accepts an allowlist of methods:
+  lighting, sensors, fan modes and speeds, battery health and calibration, and a read-only
+  query of the platform profiles. Overclocking and the rest are refused. A watchdog puts the
+  fans back on automatic if the program that set custom speeds stops responding or exits.
+- **PredatorControl.app** (SwiftUI, menu bar) and **`predatorctl`** (CLI) send the commands.
 
 ## Requirements
 
@@ -57,8 +91,11 @@ Then:
 1. **System Settings → Privacy & Security → Security**: click **Allow** for the PredatorWMI
    (or "unknown developer") system extension.
 2. **Restart.**
-3. Open **PredatorRGB** from Applications. Its icon (a key with a sparkle) appears in the menu bar.
-4. Optional: enable **Launch at login** in the app.
+3. Open **PredatorControl** from Applications. Its icon (a key with a sparkle) appears in the menu bar.
+4. Optional: in **Settings → General**, turn on **Open at login**.
+
+Updating from PredatorRGB: the installer removes the old app and command, and your lighting
+and presets are kept.
 
 The driver lives in `/Library/Extensions`, not in your EFI, so it never touches your
 OpenCore config. Updating the driver requires allowing it again and restarting; app updates don't.
@@ -82,17 +119,24 @@ keep a backup of your EFI.
 ## Command line
 
 ```
-predator-rgb info                                  # read-only status
-predator-rgb static 255 0 0                        # all zones red
-predator-rgb static 0 0 255 2                      # zone 2 blue
-predator-rgb zones 255,0,0 0,255,0 0,0,255 160,0,255
-predator-rgb effect 3 5 100                        # wave, speed 5, brightness 100
-predator-rgb effect 1 4 100 1 0 255 0              # green breath
-predator-rgb off
+predatorctl info                                  # read-only status
+predatorctl static 255 0 0                        # all zones red
+predatorctl static 0 0 255 2                      # zone 2 blue
+predatorctl zones 255,0,0 0,255,0 0,0,255 160,0,255
+predatorctl effect 3 5 100                        # wave, speed 5, brightness 100
+predatorctl effect 1 4 100 1 0 255 0              # green breath
+predatorctl off
+predatorctl sensors                               # fan RPM and temperatures
+predatorctl fans auto|max
+predatorctl battery                               # charge limit and calibration status
+predatorctl battery limit on|off                  # stop charging at 80%
+predatorctl battery calibrate on|off
 ```
 
 Modes: 1 breath, 2 neon, 3 wave, 4 shifting, 5 zoom.
 Direction: 1 right to left, 2 left to right. Color applies to breath, shifting and zoom.
+Custom fan speeds and profiles are only in the app: the driver returns the fans to automatic
+as soon as the program that set them exits.
 
 ## Build
 
@@ -102,7 +146,7 @@ Requires Xcode (Kernel.framework headers and Swift).
 make
 ```
 
-Outputs `build/PredatorWMI.kext`, `build/PredatorRGB.app` and `build/predator-rgb`.
+Outputs `build/PredatorWMI.kext`, `build/PredatorControl.app` and `build/predatorctl`.
 
 ## Welcome to the club
 
@@ -118,14 +162,15 @@ Welcome to the club.
 
 ## Credits
 
-The WMI protocol (method IDs and payload layout) comes from the Linux
+The WMI protocols come from Linux projects, based on the kernel `acer-wmi` driver:
 [acer-predator-turbo-and-rgb-keyboard-linux-module](https://github.com/JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module)
-by JafarAkhondali and contributors, based on the kernel `acer-wmi` driver. No code was copied;
-this project is released under the same license.
+by JafarAkhondali and contributors (lighting), the mainline `acer-wmi` driver (fans and sensors)
+and [acer-wmi-battery](https://github.com/frederik-h/acer-wmi-battery) by Frederik Harwath
+(battery health). No code was copied; this project is released under the GPL.
 
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
 
-No warranty: this talks to your laptop's embedded controller through ACPI. It only uses the
-same lighting commands PredatorSense uses, but use it at your own risk.
+No warranty: this talks to your laptop's embedded controller through ACPI, using the same
+commands PredatorSense and Acer Care Center use, with safety limits. Use it at your own risk.

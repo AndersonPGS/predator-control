@@ -26,13 +26,16 @@ static int open_bridge(void) {
     return 0;
 }
 
-static int wmi(uint32_t method, const void *in, size_t len, uint64_t *out) {
+static int wmi_sel(uint32_t sel, uint32_t method, const void *in, size_t len, uint64_t *out) {
     uint64_t sin = method, sout[3] = {0}; uint32_t n = 3;
-    kern_return_t kr = IOConnectCallMethod(conn, 0, &sin, 1, in, len, sout, &n, NULL, NULL);
+    kern_return_t kr = IOConnectCallMethod(conn, sel, &sin, 1, in, len, sout, &n, NULL, NULL);
     if (kr || sout[2]) { fprintf(stderr, "WMI method %u failed (kr=0x%x acpi=0x%llx)\n", method, kr, sout[2]); return -1; }
     if (out) *out = sout[0];
     return 0;
 }
+
+/* selector 0 = gaming interface, 1 = battery interface (driver 1.3+) */
+static int wmi(uint32_t method, const void *in, size_t len, uint64_t *out) { return wmi_sel(0, method, in, len, out); }
 
 static void usage(void) {
     puts("usage:\n"
@@ -43,7 +46,12 @@ static void usage(void) {
          "  predatorctl zones R,G,B R,G,B R,G,B R,G,B [brightness]   one color per zone\n"
          "  predatorctl off\n"
          "  predatorctl sensors                       fan RPM and temperatures\n"
-         "  predatorctl fans auto|max");
+         "  predatorctl fans auto|max\n"
+         "  predatorctl battery                       charge limit and calibration status\n"
+         "  predatorctl battery limit on|off          stop charging at 80% (battery health mode)\n"
+         "  predatorctl battery calibrate on|off      start/stop calibration (keep the adapter connected)\n"
+         "\nCustom fan speeds and profiles are in the PredatorControl app: the driver returns the\n"
+         "fans to automatic as soon as the program that set them exits.");
 }
 
 static int set_kbbl(int mode, int speed, int bright, int dir, int r, int g, int b) {
@@ -115,6 +123,23 @@ static int run(int argc, char **argv) {
         if (wmi(14, &v, 8, NULL)) return 1;
         uint64_t led = max ? 0x10001 : 0x1;
         return wmi(SET_GAMING_LED, &led, 8, NULL) ? 1 : 0;
+    }
+    if (!strcmp(cmd, "battery")) {
+        if (argc == 2) {
+            uint8_t in[4] = {1, 1, 0, 0}; uint64_t v;
+            if (wmi_sel(1, 20, in, 4, &v)) return 1;
+            int list = v & 0xff;
+            printf("charge limit (80%%): %s\n", !(list & 1) ? "not supported" : ((v >> 24) & 0xff) ? "on" : "off");
+            printf("calibration:        %s\n", !(list & 2) ? "not supported" : ((v >> 32) & 0xff) ? "running" : "off");
+            return 0;
+        }
+        if (argc >= 4 && (!strcmp(argv[2], "limit") || !strcmp(argv[2], "calibrate"))) {
+            int on = !strcmp(argv[3], "on");
+            if (!on && strcmp(argv[3], "off")) { usage(); return 1; }
+            uint8_t in[8] = {1, !strcmp(argv[2], "limit") ? 1 : 2, (uint8_t)on, 0, 0, 0, 0, 0};
+            return wmi_sel(1, 21, in, 8, NULL) ? 1 : 0;
+        }
+        usage(); return 1;
     }
     if (!strcmp(cmd, "off")) return set_kbbl(0, 0, 0, 0, 0, 0, 0) ? 1 : 0;
     usage();

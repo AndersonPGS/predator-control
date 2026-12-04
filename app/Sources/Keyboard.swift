@@ -34,13 +34,13 @@ final class Keyboard {
     deinit { if conn != 0 { IOServiceClose(conn) } }
 
     @discardableResult
-    private func wmi(_ method: UInt32, _ input: [UInt8]) throws -> UInt64 {
+    private func wmi(_ method: UInt32, _ input: [UInt8], selector: UInt32 = 0) throws -> UInt64 {
         try connect()
         var scalarIn: UInt64 = UInt64(method)
         var out = [UInt64](repeating: 0, count: 3)
         var outCount: UInt32 = 3
         let kr = input.withUnsafeBytes { buf in
-            IOConnectCallMethod(conn, 0, &scalarIn, 1, buf.baseAddress, buf.count,
+            IOConnectCallMethod(conn, selector, &scalarIn, 1, buf.baseAddress, buf.count,
                                 &out, &outCount, nil, nil)
         }
         if kr != KERN_SUCCESS {
@@ -109,6 +109,34 @@ final class Keyboard {
         let mode: UInt64 = max ? 0xAA : 0x55
         try wmi(14, Self.le64(0x0F | mode << 16))
     }
+
+    /// Custom fan mode (acer-wmi): set each fan's speed in percent, then switch both fans to custom.
+    /// The driver reverts to auto if the app stops updating for 30 s, quits or crashes.
+    func setFansCustom(cpu: Int, gpu: Int) throws {
+        try wmi(16, Self.le64(0x01 | UInt64(max(0, min(cpu, 100))) << 8))
+        try wmi(16, Self.le64(0x04 | UInt64(max(0, min(gpu, 100))) << 8))
+        try wmi(14, Self.le64(0x09 | 3 << 16 | 3 << 22))
+    }
+
+    /// Reads the firmware's current custom speed (percent) of a fan, nil if unsupported.
+    func customSpeed(cpu: Bool) -> Int? {
+        guard let v = try? wmi(17, [cpu ? 0x01 : 0x04, 0, 0, 0]), v & 0xff == 0 else { return nil }
+        return Int((v >> 8) & 0xff)
+    }
+
+    // MARK: battery health (Acer Care Center interface, driver selector 1)
+
+    struct BatteryHealth { var chargeLimitSupported, chargeLimitOn, calibrationSupported, calibrating: Bool }
+
+    func batteryHealth() throws -> BatteryHealth {
+        let v = try wmi(20, [1, 1, 0, 0], selector: 1)
+        let list = v & 0xff
+        return BatteryHealth(chargeLimitSupported: list & 1 != 0, chargeLimitOn: (v >> 24) & 0xff != 0,
+                             calibrationSupported: list & 2 != 0, calibrating: (v >> 32) & 0xff != 0)
+    }
+
+    func setChargeLimit(_ on: Bool) throws { try wmi(21, [1, 1, on ? 1 : 0, 0, 0, 0, 0, 0], selector: 1) }
+    func setCalibration(_ on: Bool) throws { try wmi(21, [1, 2, on ? 1 : 0, 0, 0, 0, 0, 0], selector: 1) }
 
     /// Turbo key LED.
     func setTurboLED(_ on: Bool) throws { try wmi(2, Self.le64(on ? 0x10001 : 0x1)) }
