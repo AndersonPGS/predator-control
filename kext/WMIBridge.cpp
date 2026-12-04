@@ -222,11 +222,17 @@ static bool isAllowedMethod(uint32_t id) {
 }
 
 // Battery health interface: 19 = battery information, 20 = health control status,
-// 21 = set health control, allowed only for the charge limit (function mask 1).
+// 21 = set health control, allowed only for the charge limit (mask 1) and calibration (mask 2).
 static bool isAllowedBatteryMethod(uint32_t id, const uint8_t *in, uint32_t inLen) {
     if (id == 19 || id == 20) return true;
-    if (id == 21) return inLen >= 3 && in[1] == 1 && in[2] <= 1;
+    if (id == 21) return inLen >= 3 && (in[1] == 1 || in[1] == 2) && in[2] <= 1;
     return false;
+}
+
+// GET_GAMING_MISC_SETTING is read-only; only the platform profile indexes are allowed
+// (0x0A supported profiles, 0x0B current profile).
+static bool isAllowedMiscRead(const uint8_t *in, uint32_t inLen) {
+    return inLen >= 1 && (in[0] == 0x0A || in[0] == 0x0B);
 }
 
 bool PredatorWMIUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type,
@@ -263,7 +269,7 @@ IOReturn PredatorWMIUserClient::externalMethod(uint32_t selector, IOExternalMeth
     uint64_t v = 0; uint32_t t = 0;
     IOReturn r;
     if (selector == 0) {
-        if (!isAllowedMethod(mid)) return kIOReturnNotPermitted;
+        if (!isAllowedMethod(mid) && !(mid == 23 && isAllowedMiscRead(in, len))) return kIOReturnNotPermitted;
         r = fBridge->callGamingMethod(mid, in, len, &v, &t);
         if (r == kIOReturnSuccess && mid == 14) fBridge->noteFanBehavior(in, len, this);
         fBridge->clientActivity();
