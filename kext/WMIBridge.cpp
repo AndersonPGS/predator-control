@@ -9,7 +9,7 @@ OSDefineMetaClassAndStructors(PredatorWMIUserClient, IOUserClient)
 #define LOG(fmt, ...) IOLog("PredatorWMI: " fmt "\n", ##__VA_ARGS__)
 
 // Reads _WDG (GUID -> WMI object table) and looks for the Acer gaming GUID.
-bool PredatorWMIBridge::findGamingObject(IOACPIPlatformDevice *dev, char name[5], OSArray *report) {
+bool PredatorWMIBridge::findGamingObject(IOACPIPlatformDevice *dev, char name[5], OSArray *report, int *eventId) {
     OSObject *res = nullptr;
     if (dev->evaluateObject("_WDG", &res) != kIOReturnSuccess || !res) return false;
     OSData *wdg = OSDynamicCast(OSData, res);
@@ -29,6 +29,8 @@ bool PredatorWMIBridge::findGamingObject(IOACPIPlatformDevice *dev, char name[5]
                 OSString *str = OSString::withCString(s);
                 if (str) { report->setObject(str); str->release(); }
             }
+            // flags bit 3 = event: byte 16 is the notify code
+            if (eventId && memcmp(p, kAcerEventGUID, 16) == 0 && (p[19] & 0x8)) *eventId = p[16];
             // flags bit 1 = method
             if (!found && memcmp(p, kAcerGamingGUID, 16) == 0 && (p[19] & 0x2)) {
                 name[0] = 'W'; name[1] = 'M'; name[2] = (char)p[16]; name[3] = (char)p[17]; name[4] = 0;
@@ -52,7 +54,7 @@ bool PredatorWMIBridge::start(IOService *provider) {
     if (!IOService::start(provider)) return false;
     fDevice = OSDynamicCast(IOACPIPlatformDevice, provider);
     OSArray *report = OSArray::withCapacity(8);
-    if (!fDevice || !findGamingObject(fDevice, fMethodName, report)) {
+    if (!fDevice || !findGamingObject(fDevice, fMethodName, report, &fEventNotifyId)) {
         OSSafeReleaseNULL(report);
         return false;
     }
@@ -61,7 +63,9 @@ bool PredatorWMIBridge::start(IOService *provider) {
     setProperty("WDG", report);
     setProperty("GamingMethod", fMethodName);
     report->release();
-    LOG("gaming interface em %s", fMethodName);
+    setProperty("EventNotifyId", (unsigned long long)(fEventNotifyId < 0 ? 0 : fEventNotifyId), 32);
+    setProperty("EventCount", 0ULL, 32);
+    LOG("gaming interface %s, event notify 0x%x", fMethodName, fEventNotifyId);
     registerService();
     return true;
 }
@@ -70,6 +74,42 @@ void PredatorWMIBridge::stop(IOService *provider) {
     if (fLock) { IOLockFree(fLock); fLock = nullptr; }
     OSSafeReleaseNULL(fDevice);
     IOService::stop(provider);
+}
+
+// ACPI Notify(WMID, code) arrives here. For the Acer event GUID, _WED(code) returns
+// the event buffer (function, key_num, device_state); forward it to user space.
+IOReturn PredatorWMIBridge::message(UInt32 type, IOService *provider, void *argument) {
+    if (type == kIOACPIMessageDeviceNotification && argument && fDevice) {
+        UInt32 code = *(UInt32 *)argument;
+        if (fEventNotifyId >= 0 && code == (UInt32)fEventNotifyId) {
+            OSNumber *arg = OSNumber::withNumber((unsigned long long)code, 32);
+            OSObject *params[1] = {arg};
+            OSObject *res = nullptr;
+            IOLockLock(fLock);
+            IOReturn r = fDevice->evaluateObject("_WED", &res, params, 1);
+            IOLockUnlock(fLock);
+            OSSafeReleaseNULL(arg);
+            if (r == kIOReturnSuccess && res) {
+                uint8_t b[4] = {0};
+                if (OSData *d = OSDynamicCast(OSData, res))
+                    memcpy(b, d->getBytesNoCopy(), d->getLength() < 4 ? d->getLength() : 4);
+                else if (OSNumber *n = OSDynamicCast(OSNumber, res)) {
+                    uint32_t v = n->unsigned32BitValue(); memcpy(b, &v, 4);
+                }
+                res->release();
+                uintptr_t ev = ((uintptr_t)b[0] << 24) | ((uintptr_t)b[1] << 16) | (uintptr_t)(b[2] | (b[3] << 8));
+                fEventCount++;
+                setProperty("EventCount", (unsigned long long)fEventCount, 32);
+                setProperty("LastEvent", (unsigned long long)ev, 32);
+                LOG("event function=0x%x key=0x%x state=0x%x", b[0], b[1], b[2] | (b[3] << 8));
+                messageClients(kPredatorWMIEventMessage, (void *)ev);
+            }
+        } else {
+            LOG("notify 0x%x", (unsigned)code);
+        }
+        return kIOReturnSuccess;
+    }
+    return IOService::message(type, provider, argument);
 }
 
 IOReturn PredatorWMIBridge::callGamingMethod(uint32_t methodId, const uint8_t *in, uint32_t inLen,
@@ -97,14 +137,15 @@ IOReturn PredatorWMIBridge::callGamingMethod(uint32_t methodId, const uint8_t *i
 }
 
 // ---- user client ----
-// Any user may open it, but only keyboard-lighting methods of the Acer gaming
-// interface are allowed (see acer-wmi): fan, turbo and overclock methods are refused.
+// Any user may open it, but only lighting, sensor and fan-mode methods of the Acer
+// gaming interface are allowed (see acer-wmi). Overclock and other settings are refused.
 static bool isAllowedMethod(uint32_t id) {
     switch (id) {
-    case 2:  // SET_GAMING_LED (zone enable)
+    case 2:  // SET_GAMING_LED (keyboard zones, turbo LED)
     case 4:  // GET_GAMING_LED
-    case 5:  // GET_GAMING_SYS_INFO
+    case 5:  // GET_GAMING_SYS_INFO (temperatures, fan RPM)
     case 6:  // SET_GAMING_STATIC_LED (per-zone color)
+    case 14: // SET_GAMING_FAN_BEHAVIOR (auto / max)
     case 20: // SET_GAMINGKBBL (mode/effect, 16 bytes)
     case 21: // GET_GAMINGKBBL
         return true;

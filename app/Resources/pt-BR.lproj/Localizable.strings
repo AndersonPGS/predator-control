@@ -10,7 +10,7 @@
 "Right → Left" = "Direita → Esquerda";
 "Left → Right" = "Esquerda → Direita";
 "Add color" = "Adicionar cor";
-"Reacts to any sound playing on the Mac. The first time, macOS asks to allow system audio recording; if the lights don't react, enable PredatorRGB in Privacy & Security > Screen & System Audio Recording." = "Reage a qualquer som tocando no Mac. Na primeira vez, o macOS pede para permitir a gravação do áudio do sistema; se as luzes não reagirem, ative o PredatorRGB em Privacidade e Segurança > Gravação de Tela e Áudio do Sistema.";
+"Reacts to any sound playing on the Mac. The first time, macOS asks to allow system audio recording; if the lights don't react, enable PredatorControl in Privacy & Security > Screen & System Audio Recording." = "Reage a qualquer som tocando no Mac. Na primeira vez, o macOS pede para permitir a gravação do áudio do sistema; se as luzes não reagirem, ative o PredatorControl em Privacidade e Segurança > Gravação de Tela e Áudio do Sistema.";
 "Smoothness" = "Suavidade";
 "Light" = "Leve";
 "Balanced" = "Equilibrado";
@@ -58,3 +58,12 @@
 "Could not create audio device (%d)" = "Não foi possível criar o dispositivo de áudio (%d)";
 "Could not start audio (%d)" = "Não foi possível iniciar o áudio (%d)";
 "Launch at login: %@" = "Abrir ao iniciar sessão: %@";
+"Lighting" = "Iluminação";
+"Fans" = "Ventoinhas";
+"Auto" = "Automático";
+"Max" = "Máximo";
+"CPU fan" = "Ventoinha da CPU";
+"GPU fan" = "Ventoinha da GPU";
+"CPU" = "CPU";
+"System" = "Sistema";
+"The turbo key switches between Auto and Max while the app is open. Max lights the turbo key LED." = "A tecla turbo alterna entre Automático e Máximo enquanto o app está aberto. No Máximo, o LED da tecla turbo acende.";

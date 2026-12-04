@@ -1,4 +1,4 @@
-// predator-rgb: control the 4-zone RGB keyboard of Acer Predator laptops on macOS
+// predatorctl: control the RGB keyboard and fans of Acer Predator laptops on macOS
 // through PredatorWMI.kext (bridge to the Acer gaming WMI method).
 // Protocol from acer-wmi / facer (JafarAkhondali/acer-predator-turbo-and-rgb-keyboard-linux-module).
 #include <IOKit/IOKitLib.h>
@@ -36,12 +36,14 @@ static int wmi(uint32_t method, const void *in, size_t len, uint64_t *out) {
 
 static void usage(void) {
     puts("usage:\n"
-         "  predator-rgb info                         read state (read-only)\n"
-         "  predator-rgb static R G B [zone 1-4|all] [brightness 0-100]\n"
-         "  predator-rgb effect MODE [speed 1-9] [brightness] [dir 1|2] [R G B]\n"
+         "  predatorctl info                         read state (read-only)\n"
+         "  predatorctl static R G B [zone 1-4|all] [brightness 0-100]\n"
+         "  predatorctl effect MODE [speed 1-9] [brightness] [dir 1|2] [R G B]\n"
          "     modes: 1 breath, 2 neon, 3 wave, 4 shifting, 5 zoom\n"
-         "  predator-rgb zones R,G,B R,G,B R,G,B R,G,B [brightness]   one color per zone\n"
-         "  predator-rgb off");
+         "  predatorctl zones R,G,B R,G,B R,G,B R,G,B [brightness]   one color per zone\n"
+         "  predatorctl off\n"
+         "  predatorctl sensors                       fan RPM and temperatures\n"
+         "  predatorctl fans auto|max");
 }
 
 static int set_kbbl(int mode, int speed, int bright, int dir, int r, int g, int b) {
@@ -96,6 +98,23 @@ static int run(int argc, char **argv) {
         int r = argc > 8 ? atoi(argv[6]) : 0, g = argc > 8 ? atoi(argv[7]) : 0, b = argc > 8 ? atoi(argv[8]) : 0;
         if (mode < 1 || mode > 5) { usage(); return 1; }
         return set_kbbl(mode, speed, bright, dir, r, g, b) ? 1 : 0;
+    }
+    if (!strcmp(cmd, "sensors")) {
+        uint64_t v;
+        uint64_t q[4] = {0x0201, 0x0601, 0x0101, 0x0301};
+        const char *name[4] = {"CPU fan", "GPU fan", "CPU temp", "System temp"};
+        for (int i = 0; i < 4; i++)
+            if (!wmi(GET_GAMING_SYS_INFO, &q[i], 8, &v))
+                printf(i < 2 ? "%-12s %llu RPM\n" : "%-12s %llu C\n", name[i], i < 2 ? (v >> 8) & 0x1fff : (v >> 8) & 0xff);
+        return 0;
+    }
+    if (!strcmp(cmd, "fans") && argc >= 3) {
+        int max = !strcmp(argv[2], "max");
+        if (!max && strcmp(argv[2], "auto")) { usage(); return 1; }
+        uint64_t v = 0x0F | (uint64_t)(max ? 0xAA : 0x55) << 16;
+        if (wmi(14, &v, 8, NULL)) return 1;
+        uint64_t led = max ? 0x10001 : 0x1;
+        return wmi(SET_GAMING_LED, &led, 8, NULL) ? 1 : 0;
     }
     if (!strcmp(cmd, "off")) return set_kbbl(0, 0, 0, 0, 0, 0, 0) ? 1 : 0;
     usage();

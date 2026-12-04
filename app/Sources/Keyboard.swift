@@ -1,7 +1,8 @@
 import Foundation
 import IOKit
 
-/// Talks to PredatorWMI.kext (IOService "PredatorWMIBridge").
+/// Talks to PredatorWMI.kext (IOService "PredatorWMIBridge"): keyboard lighting, sensors,
+/// fan mode and WMI events (turbo key).
 /// Protocol from acer-wmi / facer (Acer gaming WMI interface).
 final class Keyboard {
     enum KBError: Error, LocalizedError {
@@ -91,6 +92,50 @@ final class Keyboard {
         try setMode(mode: effect.rawValue, speed: UInt8(clamping: speed),
                     brightness: UInt8(clamping: brightness), direction: UInt8(clamping: direction),
                     r: c.r, g: c.g, b: c.b)
+    }
+
+    // MARK: sensors and fans (GET_GAMING_SYS_INFO = 5, SET_GAMING_FAN_BEHAVIOR = 14)
+
+    private func sysInfo(_ cmd: UInt64) throws -> UInt64 { try wmi(5, Self.le64(cmd)) }
+
+    /// RPM of the CPU fan (cpu: true) or GPU-side fan.
+    func fanRPM(cpu: Bool) throws -> Int { Int((try sysInfo(cpu ? 0x0201 : 0x0601) >> 8) & 0x1fff) }
+
+    /// Temperature in °C: sensor 0x01 = CPU, 0x03 = system (external sensor 2).
+    func temperature(sensor: UInt64) throws -> Int { Int((try sysInfo(sensor << 8 | 0x01) >> 8) & 0xff) }
+
+    /// Fan behavior for 1 CPU fan + 1 GPU fan: auto (mode 1) or max (mode 2), as in acer-wmi.
+    func setFans(max: Bool) throws {
+        let mode: UInt64 = max ? 0xAA : 0x55
+        try wmi(14, Self.le64(0x0F | mode << 16))
+    }
+
+    /// Turbo key LED.
+    func setTurboLED(_ on: Bool) throws { try wmi(2, Self.le64(on ? 0x10001 : 0x1)) }
+
+    // MARK: WMI events
+
+    private var notifyPort: IONotificationPortRef?
+    private var notifier: io_object_t = 0
+    private var onEvent: ((UInt8, UInt8, UInt16) -> Void)?
+
+    /// Calls handler(function, key, state) on the main thread for every Acer WMI event.
+    func startEvents(_ handler: @escaping (UInt8, UInt8, UInt16) -> Void) {
+        guard notifier == 0 else { return }
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("PredatorWMIBridge"))
+        guard svc != 0 else { return }
+        defer { IOObjectRelease(svc) }
+        onEvent = handler
+        let port = IONotificationPortCreate(kIOMainPortDefault)
+        IONotificationPortSetDispatchQueue(port, .main)
+        notifyPort = port
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        IOServiceAddInterestNotification(port, svc, kIOGeneralInterest, { ref, _, type, arg in
+            guard let ref, type == 0xE3FF_8051 /* iokit_vendor_specific_msg(0x51) */ else { return }
+            let kb = Unmanaged<Keyboard>.fromOpaque(ref).takeUnretainedValue()
+            let v = UInt32(truncatingIfNeeded: UInt(bitPattern: arg))
+            kb.onEvent?(UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt16(v & 0xffff))
+        }, ctx, &notifier)
     }
 
     func off() throws {

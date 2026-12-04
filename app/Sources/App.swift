@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct PredatorRGBApp: App {
+struct PredatorControlApp: App {
     @StateObject private var controller = Controller()
     var body: some Scene {
         MenuBarExtra {
@@ -35,7 +35,67 @@ struct Swatches: View {
     }
 }
 
+enum Tab: String { case lighting, fans }
+
 struct ContentView: View {
+    @EnvironmentObject var c: Controller
+    @AppStorage("tab") private var tab: Tab = .lighting
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("", selection: $tab) {
+                Label("Lighting", systemImage: "sparkles").tag(Tab.lighting)
+                Label("Fans", systemImage: "fan").tag(Tab.fans)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+
+            if tab == .lighting { LightingView() } else { FansView() }
+
+            Divider()
+            if let e = c.lastError {
+                Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+            }
+            Toggle("Show colors in menu bar icon", isOn: $c.liveIcon)
+            Toggle("Launch at login", isOn: Binding(get: { c.launchAtLogin }, set: { c.setLaunchAtLogin($0) }))
+            HStack {
+                Button("Re-apply") { c.apply() }
+                Spacer()
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+            }
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+}
+
+struct FansView: View {
+    @EnvironmentObject var c: Controller
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("", selection: $c.fansMax) {
+                Text("Auto").tag(false)
+                Text("Max").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow { Label("CPU fan", systemImage: "fan"); Text(rpm(c.cpuRPM)).monospacedDigit() }
+                GridRow { Label("GPU fan", systemImage: "fan"); Text(rpm(c.gpuRPM)).monospacedDigit() }
+                GridRow { Label("CPU", systemImage: "thermometer.medium"); Text(temp(c.cpuTemp)).monospacedDigit() }
+                GridRow { Label("System", systemImage: "thermometer.medium"); Text(temp(c.sysTemp)).monospacedDigit() }
+            }
+            Text("The turbo key switches between Auto and Max while the app is open. Max lights the turbo key LED.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear { c.startSensors() }
+        .onDisappear { c.stopSensors() }
+    }
+
+    private func rpm(_ v: Int?) -> String { v.map { "\($0) RPM" } ?? "—" }
+    private func temp(_ v: Int?) -> String { v.map { "\($0) °C" } ?? "—" }
+}
+
+struct LightingView: View {
     @EnvironmentObject var c: Controller
     @State private var profileName = ""
 
@@ -99,7 +159,7 @@ struct ContentView: View {
                     }
                 }
                 if c.state.softEffect.isMusic {
-                    Text("Reacts to any sound playing on the Mac. The first time, macOS asks to allow system audio recording; if the lights don't react, enable PredatorRGB in Privacy & Security > Screen & System Audio Recording.")
+                    Text("Reacts to any sound playing on the Mac. The first time, macOS asks to allow system audio recording; if the lights don't react, enable PredatorControl in Privacy & Security > Screen & System Audio Recording.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if !c.state.softEffect.slow && !c.state.softEffect.isMusic {
@@ -130,20 +190,7 @@ struct ContentView: View {
                     .disabled(profileName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
 
-            Divider()
-            if let e = c.lastError {
-                Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
-            }
-            Toggle("Show colors in menu bar icon", isOn: $c.liveIcon)
-            Toggle("Launch at login", isOn: Binding(get: { c.launchAtLogin }, set: { c.setLaunchAtLogin($0) }))
-            HStack {
-                Button("Re-apply") { c.apply() }
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-            }
         }
-        .padding(14)
-        .frame(width: 300)
     }
 
     private func intBinding(_ kp: WritableKeyPath<LightState, Int>) -> Binding<Double> {

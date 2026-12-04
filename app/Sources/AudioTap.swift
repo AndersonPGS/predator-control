@@ -23,7 +23,7 @@ final class AudioTap {
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
-    private let queue = DispatchQueue(label: "PredatorRGB.audio")
+    private let queue = DispatchQueue(label: "PredatorControl.audio")
     private let lock = NSLock()
     private var levels = [Float](repeating: 0, count: 4)
     private var peaks = [Float](repeating: 1e-4, count: 4)
@@ -62,7 +62,7 @@ final class AudioTap {
 
         let outUID = Self.defaultOutputUID() ?? ""
         let agg: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "PredatorRGB Audio Tap",
+            kAudioAggregateDeviceNameKey: "PredatorControl Audio Tap",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outUID,
             kAudioAggregateDeviceIsPrivateKey: true,

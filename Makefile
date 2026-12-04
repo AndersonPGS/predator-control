@@ -6,9 +6,9 @@ CXXFLAGS := -arch x86_64 -mkernel -fapple-kext -nostdinc -nostdlib -fno-rtti -fn
   -isysroot $(SDK) -I$(KH) -mmacosx-version-min=26.0
 CFLAGS := $(filter-out -std=c++17 -fno-rtti -fapple-kext,$(CXXFLAGS))
 
-APP := build/PredatorRGB.app
+APP := build/PredatorControl.app
 
-all: $(OUT) build/predator-rgb $(APP)
+all: $(OUT) build/predatorctl $(APP)
 
 $(OUT): kext/WMIBridge.cpp kext/WMIBridge.hpp kext/info.c kext/Info.plist
 	mkdir -p $(OUT)/Contents/MacOS build/obj
@@ -19,25 +19,25 @@ $(OUT): kext/WMIBridge.cpp kext/WMIBridge.hpp kext/info.c kext/Info.plist
 	cp kext/Info.plist $(OUT)/Contents/Info.plist
 	codesign -f -s - $(OUT)
 
-build/predator-rgb: cli/predator-rgb.c
+build/predatorctl: cli/predatorctl.c
 	mkdir -p build
-	xcrun clang -O2 -Wall -framework IOKit -framework CoreFoundation cli/predator-rgb.c -o $@
+	xcrun clang -O2 -Wall -framework IOKit -framework CoreFoundation cli/predatorctl.c -o $@
 
 $(APP): app/Sources/*.swift app/Info.plist app/AppIcon.icns $(wildcard app/Resources/*/*)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp app/AppIcon.icns $(APP)/Contents/Resources/
 	cp -R app/Resources/ $(APP)/Contents/Resources/
-	xcrun swiftc -O -parse-as-library -target x86_64-apple-macos13.0 -sdk $(SDK) app/Sources/*.swift -o $(APP)/Contents/MacOS/PredatorRGB
+	xcrun swiftc -O -parse-as-library -target x86_64-apple-macos13.0 -sdk $(SDK) app/Sources/*.swift -o $(APP)/Contents/MacOS/PredatorControl
 	cp app/Info.plist $(APP)/Contents/Info.plist
 	codesign -f -s - $(APP)
 
 VERSION := $(shell /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" app/Info.plist)
 
 release: all
-	rm -rf build/release && mkdir -p build/release/PredatorRGB-$(VERSION)
-	cp -R $(OUT) $(APP) build/predator-rgb install.sh uninstall.sh LICENSE README*.md build/release/PredatorRGB-$(VERSION)/
-	cd build/release && ditto -c -k --keepParent PredatorRGB-$(VERSION) PredatorRGB-$(VERSION).zip
-	@echo build/release/PredatorRGB-$(VERSION).zip
+	rm -rf build/release && mkdir -p build/release/PredatorControl-$(VERSION)
+	cp -R $(OUT) $(APP) build/predatorctl install.sh uninstall.sh LICENSE README*.md build/release/PredatorControl-$(VERSION)/
+	cd build/release && ditto -c -k --keepParent PredatorControl-$(VERSION) PredatorControl-$(VERSION).zip
+	@echo build/release/PredatorControl-$(VERSION).zip
 
 clean:
 	rm -rf build

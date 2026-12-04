@@ -53,6 +53,15 @@ final class Controller: ObservableObject {
     }
     /// Colors drawn in the menu bar icon. Empty = monochrome outline.
     @Published var iconColors: [RGB] = []
+    // Fans
+    @Published var fansMax = false { didSet { if fansMax != oldValue { applyFans() } } }
+    @Published var cpuRPM: Int?
+    @Published var gpuRPM: Int?
+    @Published var cpuTemp: Int?
+    @Published var sysTemp: Int?
+    @Published var turboKeyEvents = 0
+    private var sensorTimer: Timer?
+
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
 
     /// Colors shown in the menu bar icon (approximate for hardware effects).
@@ -87,6 +96,10 @@ final class Controller: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
+        // Migrate settings from PredatorRGB (previous name of the app).
+        if d.data(forKey: "state") == nil, let old = UserDefaults(suiteName: "com.predatorrgb.app") {
+            for key in ["state", "profiles", "liveIcon"] { if let v = old.object(forKey: key) { d.set(v, forKey: key) } }
+        }
         state = (d.data(forKey: "state")).flatMap { try? JSONDecoder().decode(LightState.self, from: $0) } ?? LightState()
         profiles = (d.data(forKey: "profiles")).flatMap { try? JSONDecoder().decode([Profile].self, from: $0) } ?? []
         // Re-apply after wake: the EC may reset the keyboard.
@@ -100,9 +113,66 @@ final class Controller: ObservableObject {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Task { @MainActor in self?.apply() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                Task { @MainActor in self?.apply(); if self?.fansMax == true { self?.applyFans() } }
+            }
         }
         applyWithRetry(attempts: 10)
+        startEventsWithRetry(attempts: 10)
+        // Never leave the fans at max after the app quits.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.fansMax else { return }
+                try? self.kb.setFans(max: false); try? self.kb.setTurboLED(false)
+            }
+        }
+    }
+
+    private func startEventsWithRetry(attempts: Int) {
+        do { try kb.connect() } catch {
+            if attempts > 1 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                    Task { @MainActor in self?.startEventsWithRetry(attempts: attempts - 1) }
+                }
+            }
+            return
+        }
+        kb.startEvents { [weak self] function, key, _ in
+            // Acer WMI: function 0x7 = gaming key event, key 0x4 = turbo key.
+            guard let self, function == 0x7, key == 0x4 else { return }
+            self.turboKeyEvents += 1
+            self.fansMax.toggle()
+        }
+    }
+
+    // MARK: fans
+
+    func applyFans() {
+        do {
+            try kb.setFans(max: fansMax)
+            try kb.setTurboLED(fansMax)
+            lastError = nil
+        } catch { lastError = error.localizedDescription }
+    }
+
+    /// Reads fan speeds and temperatures every 2 s, only while the Fans tab is visible.
+    func startSensors() {
+        readSensors()
+        sensorTimer?.invalidate()
+        let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.readSensors() } }
+        t.tolerance = 0.4
+        RunLoop.main.add(t, forMode: .common)
+        sensorTimer = t
+    }
+
+    func stopSensors() { sensorTimer?.invalidate(); sensorTimer = nil }
+
+    private func readSensors() {
+        cpuRPM = try? kb.fanRPM(cpu: true)
+        gpuRPM = try? kb.fanRPM(cpu: false)
+        cpuTemp = try? kb.temperature(sensor: 0x01)
+        sysTemp = try? kb.temperature(sensor: 0x03)
     }
 
     private func save() {
