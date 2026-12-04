@@ -70,6 +70,7 @@ final class Controller: ObservableObject {
     // MARK: battery
     @Published var batteryHealth: Keyboard.BatteryHealth?
     @Published var batteryInfo: BatteryInfo?
+    var lastBatteryCheck = Date.distantPast
 
     // MARK: preferences
     @Published var liveIcon: Bool { didSet { defaults.set(liveIcon, forKey: "liveIcon"); refreshIcon() } }

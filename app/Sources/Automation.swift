@@ -120,8 +120,12 @@ struct BatteryInfo {
 
 extension Controller {
     func refreshBattery() {
+        let wasCalibrating = batteryHealth?.calibrating == true
         batteryHealth = try? kb.batteryHealth()
         batteryInfo = Self.readBatteryInfo()
+        lastBatteryCheck = Date()
+        // Calibration turns the charge limit off; turn it back on when calibration ends.
+        if wasCalibrating && batteryHealth?.calibrating == false { restoreChargeLimit() }
     }
 
     static func readBatteryInfo() -> BatteryInfo? {
@@ -158,7 +162,7 @@ extension Controller {
     /// The firmware usually keeps the setting, but re-apply it if it was lost (e.g. after a BIOS reset).
     func restoreChargeLimit() {
         guard let want = defaults.object(forKey: "chargeLimit") as? Bool, let h = batteryHealth,
-              h.chargeLimitSupported, h.chargeLimitOn != want else { return }
+              h.chargeLimitSupported, !h.calibrating, h.chargeLimitOn != want else { return }
         try? kb.setChargeLimit(want)
         refreshBattery()
     }

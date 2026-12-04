@@ -87,6 +87,8 @@ extension Controller {
         }
         controlFans()
         checkTemperatureAlert()
+        // While calibrating, check every minute so the charge limit comes back when it ends.
+        if batteryHealth?.calibrating == true && Date().timeIntervalSince(lastBatteryCheck) >= 60 { refreshBattery() }
     }
 
     /// Custom profiles: follow the curve (or fixed speed) with smoothing, and force max when too hot.
